@@ -1,0 +1,224 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Ausmass</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:12px;font-size:18px;background:#f6f6f4;color:#222}
+  input,select,button{font-size:18px;padding:10px;margin:3px;border:1px solid #bbb;border-radius:6px;background:#fff}
+  button{cursor:pointer}
+  input[type=number]{width:95px}
+  nav{display:flex;gap:6px;margin-bottom:10px}
+  nav button.active{background:#333;color:#fff}
+  .raum{background:#fff;border:1px solid #ccc;border-radius:10px;padding:10px;margin:12px 0}
+  .pos{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 0;border-top:1px solid #eee}
+  .total{font-weight:bold;font-size:24px}
+  .del{color:#b00}
+  .del.armed{background:#b00;color:#fff}
+  .kat{padding:6px 0;border-bottom:1px solid #ddd}
+  .save{background:#2a7a2a;color:#fff;border-color:#2a7a2a}
+  .hint{font-size:15px;color:#666}
+  #msg{color:#2a7a2a;font-weight:bold}
+</style>
+</head>
+<body>
+
+<nav>
+  <button id="tabErf" onclick="show('erf')">Ausmass</button>
+  <button id="tabKat" onclick="show('kat')">Einstellungen</button>
+</nav>
+
+<section id="kat" hidden>
+  <h2>Katalog (Arbeiten &amp; Preise)</h2>
+  <div id="katList"></div>
+  <h3>Neue Arbeit</h3>
+  <input id="kName" placeholder="Bezeichnung">
+  <select id="kEinh"><option>m²</option><option>lfm</option><option>Stk</option></select>
+  <input id="kPreis" type="number" inputmode="decimal" step="0.05" placeholder="CHF">
+  <button onclick="addKat()">+ Hinzufügen</button>
+  <hr>
+  <button class="save" onclick="saveHTML()">💾 App mit Katalog speichern</button>
+  <span id="msg"></span>
+  <p class="hint">Speichert die ganze App als HTML-Datei inkl. aller Arbeiten und Preise.
+  Auf dem iPad landet sie in „Dateien“ → Downloads. Diese Datei kann auch auf ein anderes Gerät kopiert werden.</p>
+</section>
+
+<section id="erf">
+  <input id="kunde" placeholder="Kunde / Objekt" style="width:60%">
+  <br>
+  <input id="raumName" placeholder="Neuer Raum, z. B. Wohnzimmer" style="width:60%">
+  <button onclick="addRaum()">+ Raum</button>
+  <div id="raeume"></div>
+  <p class="total">Total: CHF <span id="tot">0.00</span></p>
+  <button onclick="exportCSV()">CSV exportieren</button>
+  <button class="del" onclick="twoTap(this, neu, 'Wirklich neu?')">Neues Ausmass</button>
+</section>
+
+<!-- Eingebauter Katalog: wird beim Speichern der App automatisch aktualisiert -->
+<script id="katalogData" type="application/json">
+[
+  {"n":"Wand streichen 2x","e":"m²","p":14},
+  {"n":"Decke streichen 2x","e":"m²","p":16},
+  {"n":"Sockel lackieren","e":"lfm","p":12},
+  {"n":"Türe lackieren","e":"Stk","p":180}
+]
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'ausmass';
+
+// Speicher absichern (wird in manchen Vorschauen blockiert)
+function load(){ try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch(e){ return null; } }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch(e){} };
+
+const eingebaut = JSON.parse($('katalogData').textContent);
+let d = load() || { kat: eingebaut, raeume: [], kunde: '' };
+// Wenn die gespeicherte HTML-Datei neuer ist als der Gerätespeicher, deren Katalog nehmen
+const stamp = $('katalogData').dataset.stamp || '0';
+if ((d.stamp || '0') < stamp) { d.kat = eingebaut; d.stamp = stamp; save(); }
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const chf = x => x.toFixed(2);
+
+// Löschen mit zweimal Tippen statt Popup
+function twoTap(btn, fn, txt){
+  if (btn.dataset.armed) { fn(); return; }
+  btn.dataset.armed = '1';
+  const alt = btn.textContent;
+  btn.textContent = txt || 'Sicher?';
+  btn.classList.add('armed');
+  setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = alt; btn.classList.remove('armed'); } }, 3000);
+}
+
+function show(id){
+  $('kat').hidden = id !== 'kat';
+  $('erf').hidden = id !== 'erf';
+  $('tabKat').classList.toggle('active', id === 'kat');
+  $('tabErf').classList.toggle('active', id === 'erf');
+  render();
+}
+
+// ---------- Katalog ----------
+function addKat(){
+  const n = $('kName').value.trim(), p = parseFloat($('kPreis').value);
+  if (!n) { $('kName').focus(); return; }
+  if (isNaN(p)) { $('kPreis').focus(); return; }
+  d.kat.push({n, e:$('kEinh').value, p});
+  $('kName').value = $('kPreis').value = '';
+  save(); render();
+}
+function editKat(i, f, v){ d.kat[i][f] = f === 'p' ? (parseFloat(v)||0) : v; save(); render(); }
+function delKat(i){
+  d.kat.splice(i,1);
+  d.raeume.forEach(R => R.pos.forEach(p => { if (p.k > i) p.k--; else if (p.k === i) p.k = 0; }));
+  save(); render();
+}
+
+// Ganze App als HTML-Datei speichern, mit aktuellem Katalog eingebaut
+function saveHTML(){
+  const doc = document.documentElement.cloneNode(true);
+  // dynamische Inhalte leeren, damit die Datei sauber bleibt
+  ['katList','raeume'].forEach(id => doc.querySelector('#'+id).innerHTML = '');
+  doc.querySelector('#msg').textContent = '';
+  doc.querySelector('#tot').textContent = '0.00';
+  const data = doc.querySelector('#katalogData');
+  const ts = new Date().toISOString();
+  data.textContent = '\n' + JSON.stringify(d.kat, null, 2) + '\n';
+  data.setAttribute('data-stamp', ts);
+  d.stamp = ts; save();
+
+  const html = '<!DOCTYPE html>\n' + doc.outerHTML;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
+  a.download = 'ausmass.html';
+  document.body.appendChild(a); a.click(); a.remove();
+  $('msg').textContent = '✓ gespeichert';
+  setTimeout(() => $('msg').textContent = '', 3000);
+}
+
+// ---------- Erfassung ----------
+function addRaum(){
+  const n = $('raumName').value.trim() || ('Raum ' + (d.raeume.length + 1));
+  d.raeume.push({n, pos:[]});
+  $('raumName').value = '';
+  save(); render();
+}
+function delRaum(r){ d.raeume.splice(r,1); save(); render(); }
+function addPos(r){ d.raeume[r].pos.push({k:0, a:0, b:0, abz:0, anz:1}); save(); render(); }
+function delPos(r,i){ d.raeume[r].pos.splice(i,1); save(); render(); }
+function set(r,i,f,v){ d.raeume[r].pos[i][f] = parseFloat(v)||0; save(); render(); }
+function menge(p){
+  const e = d.kat[p.k]?.e;
+  if (e === 'm²')  return Math.max(0, p.a*p.b - p.abz);
+  if (e === 'lfm') return p.a;
+  return p.anz;
+}
+function neu(){ d.raeume = []; d.kunde = ''; save(); render(); }
+
+function render(){
+  // Katalog
+  $('katList').innerHTML = d.kat.map((k,i) => `
+    <div class="kat">
+      <input value="${esc(k.n)}" onchange="editKat(${i},'n',this.value)" style="width:45%">
+      <select onchange="editKat(${i},'e',this.value)">
+        ${['m²','lfm','Stk'].map(u => `<option ${u===k.e?'selected':''}>${u}</option>`).join('')}
+      </select>
+      <input type="number" inputmode="decimal" step="0.05" value="${k.p}" onchange="editKat(${i},'p',this.value)"> CHF
+      <button class="del" onclick="twoTap(this, () => delKat(${i}))">✕</button>
+    </div>`).join('') || '<p class="hint">Noch keine Arbeiten erfasst.</p>';
+
+  // Ausmass
+  $('kunde').value = d.kunde;
+  let tot = 0;
+  $('raeume').innerHTML = d.raeume.map((R,r) => {
+    let sum = 0;
+    const rows = R.pos.map((p,i) => {
+      const k = d.kat[p.k] || {n:'?', e:'', p:0}, m = menge(p), betrag = m*k.p;
+      sum += betrag;
+      const opt = d.kat.map((x,j) => `<option value="${j}" ${j===p.k?'selected':''}>${esc(x.n)} (${x.e})</option>`).join('');
+      const f = (fl,ph) => `<input type="number" inputmode="decimal" placeholder="${ph}" value="${p[fl]||''}" onchange="set(${r},${i},'${fl}',this.value)">`;
+      const felder = k.e==='m²'  ? f('a','Länge')+' × '+f('b','Höhe')+' − '+f('abz','Abzug m²')
+                   : k.e==='lfm' ? f('a','Länge m')
+                   :               f('anz','Anzahl');
+      return `<div class="pos">
+        <select onchange="set(${r},${i},'k',this.value)">${opt}</select>
+        ${felder}
+        <span>= ${chf(m)} ${k.e} → <b>CHF ${chf(betrag)}</b></span>
+        <button class="del" onclick="twoTap(this, () => delPos(${r},${i}))">✕</button>
+      </div>`;
+    }).join('');
+    tot += sum;
+    return `<div class="raum">
+      <b>${esc(R.n)}</b> – CHF ${chf(sum)}
+      <button class="del" onclick="twoTap(this, () => delRaum(${r}))" style="float:right">Raum ✕</button>
+      ${rows}
+      <button onclick="addPos(${r})">+ Position</button>
+    </div>`;
+  }).join('');
+  $('tot').textContent = chf(tot);
+}
+
+$('kunde').oninput = () => { d.kunde = $('kunde').value; save(); };
+
+function exportCSV(){
+  const rows = [['Raum','Arbeit','Menge','Einheit','Preis','Betrag']];
+  d.raeume.forEach(R => R.pos.forEach(p => {
+    const k = d.kat[p.k]; if (!k) return;
+    const m = menge(p);
+    rows.push([R.n, k.n, chf(m), k.e, chf(k.p), chf(m*k.p)]);
+  }));
+  const csv = '﻿' + rows.map(r => r.map(c => '"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = (d.kunde || 'ausmass') + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+show('erf');
+</script>
+</body>
+</html>
